@@ -396,11 +396,15 @@ Title: No media and no external IDs after erasure
 
 When an account of the homeserver is deactivated with erase, the module MUST delete all media the account uploaded.
 
+If Synapse is configured with the media storage provider synapse-s3-storage-provider, the module MUST delete these media and their thumbnails from the object storage too.
+
+If an object cannot be deleted from the object storage, the module MUST keep Synapse's records of the account's media.
+
 When an account of the homeserver is deactivated with erase, the module MUST remove the account's external IDs.
 
 This MUST apply to deactivation by a server admin and by the user.
 
-Note: Synapse itself deletes neither media nor external IDs on deactivation. Without the external IDs the erased account is no longer linked to the person's account at the identity provider, and a new sign-in with it creates a new account instead of ending on the erased one. The module API has no calls for either, so the module uses Synapse's store and media repository, as Synapse's admin API does.
+Note: Synapse itself deletes neither media nor external IDs on deactivation. Without the external IDs the erased account is no longer linked to the person's account at the identity provider, and a new sign-in with it creates a new account instead of ending on the erased one. The module API has no calls for either, so the module uses Synapse's store and media repository, as Synapse's admin API does. Synapse deletes media only from its local disk: its interface for media storage providers has no delete, so the module uses the client of the storage provider. The records name the objects; as long as they are there, deactivating the account with erase again repeats the deletion. For any other media storage provider, the module logs an error.
 
 ## Delivery
 

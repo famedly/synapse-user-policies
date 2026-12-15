@@ -70,6 +70,8 @@ oidc_providers:
 
 When an account is deactivated with `erase` (by a server admin or by the user via `/account/deactivate`), `UserPolicies` deletes all media the account uploaded and removes its external IDs (the link to the identity provider account, so a new sign-in starts a new account); Synapse itself keeps both. The module API has no media calls, so this uses Synapse's store and media repository the way its admin API does.
 
+Synapse deletes media only from its local disk, never from a media storage provider. With [synapse-s3-storage-provider](https://github.com/matrix-org/synapse-s3-storage-provider), `UserPolicies` deletes the objects of the media and their thumbnails from the bucket as well, so the credentials need `s3:DeleteObject`. If that fails, it logs an error and keeps Synapse's records and local files of the media; deactivate the account with `erase` again to repeat it. For other storage providers it only logs an error.
+
 ## Room guardrails
 
 Independent of user type (also for bots): join rule is always `invite`, history visibility is never `world_readable`, guest access is never `can_join` (`private_chat` rooms get `forbidden`), and every room is encrypted from creation. Violating room creations and events are rejected. The encryption algorithm must be `m.megolm.v1.aes-sha2`, both at creation and in later `m.room.encryption` events.

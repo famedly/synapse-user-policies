@@ -1,11 +1,15 @@
+import logging
 from typing import Literal
 
 from synapse.module_api import NOT_SPAM, ModuleApi
 from synapse.module_api.errors import Codes, SynapseError
 from synapse.types import JsonDict, RoomAlias, UserID
+from synapse.util.async_helpers import concurrently_execute
 
 from synapse_user_policies import config as cfg
 from synapse_user_policies.guardrails import check_create_room, state_event_violation
+
+logger = logging.getLogger(__name__)
 
 
 class UserPolicies:
@@ -217,7 +221,44 @@ class UserPolicies:
             if not page or len(media_ids) >= total:
                 break
         if media_ids:
+            await self._delete_from_storage_providers(media_ids)
             await hs.get_media_repository().delete_local_media_ids(media_ids)
+
+    ##= docs/requirements/user-policies.md#fm-pol-31
+    ## If Synapse is configured with the media storage provider synapse-s3-storage-provider, the module MUST delete these media and their thumbnails from the object storage too.
+    ##= docs/requirements/user-policies.md#fm-pol-31
+    ## If an object cannot be deleted from the object storage, the module MUST keep Synapse's records of the account's media.
+    async def _delete_from_storage_providers(self, media_ids: list[str]) -> None:
+        # Synapse's StorageProvider interface can only store and fetch. Raises if a deletion
+        # fails, so the caller does not reach the records that name the objects.
+        repo = self._api._hs.get_media_repository()
+        store = self._api._hs.get_datastores().main
+        backends = []
+        for provider in repo.media_storage.storage_providers:
+            if hasattr(provider.backend, "_get_s3_client"):
+                backends.append(provider.backend)
+            else:
+                logger.error("Cannot delete media from storage provider %s", provider)
+        if not backends:
+            return
+
+        async def delete(media_id: str) -> None:
+            paths = [repo.filepaths.local_media_filepath_rel(media_id)] + [
+                repo.filepaths.local_media_thumbnail_rel(
+                    media_id, t.width, t.height, t.type, t.method
+                )
+                for t in await store.get_local_media_thumbnails(media_id)
+            ]
+            for s3 in backends:
+                for path in paths:
+                    await self._api.defer_to_threadpool(
+                        s3._s3_pool,
+                        s3._get_s3_client().delete_object,
+                        Bucket=s3.bucket,
+                        Key=s3.prefix + path,
+                    )
+
+        await concurrently_execute(delete, media_ids, 10)
 
     ##= docs/requirements/user-policies.md#fm-pol-30
     ## When an account is created whose display name equals its localpart, the module MUST remove the display name.

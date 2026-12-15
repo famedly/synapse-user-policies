@@ -3,6 +3,9 @@ import re
 import unittest
 from unittest.mock import AsyncMock, Mock
 
+from synapse.media._base import ThumbnailInfo
+from synapse.media.filepath import MediaFilePaths
+from synapse.media.storage_provider import StorageProviderWrapper
 from synapse.types import UserID
 
 from synapse_user_policies import RandomLocalpartMapping, UserPolicies
@@ -73,7 +76,7 @@ class RandomLocalpartMappingTest(unittest.TestCase):
             )
 
 
-def make_policies(erased=True, media=("m1", "m2", "m3")):
+def make_policies(erased=True, media=("m1", "m2", "m3"), backends=()):
     store = Mock()
     store.is_user_erased = AsyncMock(return_value=erased)
 
@@ -81,11 +84,23 @@ def make_policies(erased=True, media=("m1", "m2", "m3")):
         return [Mock(media_id=m) for m in media[start : start + 2]], len(media)
 
     store.get_local_media_by_user_paginate = AsyncMock(side_effect=paginate)
+    store.get_local_media_thumbnails = AsyncMock(
+        return_value=[ThumbnailInfo(32, 32, "crop", "image/png", 1)]
+    )
     store.get_external_ids_by_user = AsyncMock(return_value=[("oidc-google", "123")])
     store.remove_user_external_id = AsyncMock()
     repo = Mock()
     repo.delete_local_media_ids = AsyncMock(return_value=([], 0))
+    repo.filepaths = MediaFilePaths("/media")
+    repo.media_storage.storage_providers = [
+        StorageProviderWrapper(b, True, True, True) for b in backends
+    ]
     api = Mock()
+
+    async def defer_to_threadpool(pool, func, **kwargs):
+        return func(**kwargs)
+
+    api.defer_to_threadpool = defer_to_threadpool
     api._hs.get_datastores.return_value.main = store
     api._hs.get_media_repository.return_value = repo
 
@@ -119,6 +134,47 @@ class MediaPurgeTest(unittest.TestCase):
             )
             repo.delete_local_media_ids.assert_not_awaited()
             store.remove_user_external_id.assert_not_awaited()
+
+    ##= docs/requirements/user-policies.md#fm-pol-31
+    ##= type=test
+    ## If Synapse is configured with the media storage provider synapse-s3-storage-provider, the module MUST delete these media and their thumbnails from the object storage too.
+    def test_erased_user_loses_objects_and_thumbnails_in_s3(self):
+        s3 = Mock(bucket="b", prefix="p/")
+        mod, repo, _ = make_policies(media=("abcdef", "ghijkl"), backends=(s3,))
+        asyncio.run(mod.on_user_deactivation_status_changed("@u:x", True, True))
+        delete = s3._get_s3_client.return_value.delete_object
+        self.assertCountEqual(
+            [c.kwargs for c in delete.call_args_list],
+            [
+                {"Bucket": "b", "Key": f"p/{key}"}
+                for key in (
+                    "local_content/ab/cd/ef",
+                    "local_thumbnails/ab/cd/ef/32-32-image-png-crop",
+                    "local_content/gh/ij/kl",
+                    "local_thumbnails/gh/ij/kl/32-32-image-png-crop",
+                )
+            ],
+        )
+        repo.delete_local_media_ids.assert_awaited_once_with(["abcdef", "ghijkl"])
+
+    ##= docs/requirements/user-policies.md#fm-pol-31
+    ##= type=test
+    ## If an object cannot be deleted from the object storage, the module MUST keep Synapse's records of the account's media.
+    def test_records_stay_if_s3_fails(self):
+        s3 = Mock(bucket="b", prefix="p/")
+        s3._get_s3_client.return_value.delete_object.side_effect = OSError("s3 down")
+        mod, repo, _ = make_policies(media=("abcdef",), backends=(s3,))
+        with self.assertRaises(OSError):
+            asyncio.run(mod.on_user_deactivation_status_changed("@u:x", True, True))
+        repo.delete_local_media_ids.assert_not_awaited()
+
+    def test_other_storage_provider_is_logged(self):
+        mod, repo, _ = make_policies(
+            media=("abcdef",), backends=(Mock(spec=["fetch"]),)
+        )
+        with self.assertLogs("synapse_user_policies.user_policies", "ERROR"):
+            asyncio.run(mod.on_user_deactivation_status_changed("@u:x", True, True))
+        repo.delete_local_media_ids.assert_awaited_once_with(["abcdef"])
 
     def test_no_media(self):
         mod, repo, _ = make_policies(media=())

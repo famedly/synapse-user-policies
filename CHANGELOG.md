@@ -11,5 +11,5 @@ All notable changes to this project will be documented in this file.
 - Member cap `max_default_members_per_room` (3PID invitations count), no federated invitations by default
 - Options `always_allowed_state_events`, `alias_pattern`
 - OIDC user mapping provider `RandomLocalpartMapping`: random localparts of 8 characters (Crockford Base32 in lower case), nothing taken over from the identity provider
-- Erasure: media and external IDs of an account deactivated with `erase` are removed
+- Erasure: media (also from the bucket of synapse-s3-storage-provider) and external IDs of an account deactivated with `erase` are removed
 - Complement tests, Duvet requirement coverage
