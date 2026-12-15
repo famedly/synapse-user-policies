@@ -2,7 +2,8 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 
 from synapse.module_api import NOT_SPAM
-from synapse.module_api.errors import Codes
+from synapse.module_api.errors import Codes, SynapseError
+from synapse.types import UserID
 
 from synapse_user_policies import UserPolicies
 
@@ -143,3 +144,28 @@ class MemberCapTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await invite(mod, "@anna:x"), Codes.FORBIDDEN)
         self.assertEqual(await invite_3pid(mod), Codes.FORBIDDEN)
         self.assertEqual(await invite(mod, "@bot2:x"), NOT_SPAM)
+
+    ##= docs/requirements/user-policies.md#fm-pol-11
+    ##= type=test
+    ## The module MUST reject a createRoom whose creator and invitations together exceed the limit, before the room exists.
+    async def test_create_room_capped(self):
+        mod, _ = make({})
+        encryption = {
+            "type": "m.room.encryption",
+            "content": {"algorithm": "m.megolm.v1.aes-sha2"},
+        }
+        for creator, body, allowed in (
+            ("@bot:x", {"invite": ["@anna:x", "@bot2:x"]}, True),
+            ("@bot:x", {"invite": ["@anna:x", "@berta:x"]}, False),
+            ("@bot:x", {"invite": ["@anna:x"], "invite_3pid": [{}]}, False),
+            ("@berta:x", {"invite": ["@anna:x"]}, False),
+            ("@berta:x", {"invite": ["@bot:x"]}, True),
+        ):
+            requester = Mock(user=UserID.from_string(creator))
+            body["initial_state"] = [encryption]
+            with self.subTest(creator=creator, body=body):
+                if allowed:
+                    await mod.on_create_room(requester, body, False)
+                else:
+                    with self.assertRaises(SynapseError):
+                        await mod.on_create_room(requester, body, False)

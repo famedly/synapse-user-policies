@@ -32,9 +32,13 @@ def policies():
     )
 
 
-def event(event_type, content, is_state=True):
+def event(event_type, content, is_state=True, state_key=""):
     return Mock(
-        type=event_type, state_key="", content=content, is_state=lambda: is_state
+        type=event_type,
+        state_key=state_key,
+        content=content,
+        is_state=lambda: is_state,
+        event_id="$" + event_type,
     )
 
 
@@ -60,6 +64,7 @@ class CheckCreateRoomTest(unittest.TestCase):
     def test_violations(self):
         cases = {
             "public visibility": request(visibility="public"),
+            "unknown visibility": request(visibility="PUBLIC"),
             "public_chat preset": request(preset="public_chat"),
             "public join rule": request(
                 initial_state=[state("m.room.join_rules", {"join_rule": "public"})]
@@ -90,6 +95,15 @@ class CheckCreateRoomTest(unittest.TestCase):
         for name, content in cases.items():
             with self.subTest(name):
                 self.assertIsNotNone(check_create_room(content))
+
+    ##= docs/requirements/user-policies.md#fm-pol-11
+    ##= type=test
+    ## The module MUST reject invitations in the initial_state of createRoom.
+    def test_invitations_in_initial_state(self):
+        for event_type in ("m.room.member", "m.room.third_party_invite"):
+            entry = {"type": event_type, "state_key": "@anna:x", "content": {}}
+            with self.subTest(event_type):
+                self.assertIsNotNone(check_create_room(request(initial_state=[entry])))
 
     ##= docs/requirements/user-policies.md#fm-pol-10
     ##= type=test
@@ -151,3 +165,34 @@ class CallbackTest(unittest.IsolatedAsyncioTestCase):
             await p.check_event_allowed(event(*ENC_EVENT), {}),
             (True, None),
         )
+
+    ##= docs/requirements/user-policies.md#fm-pol-10
+    ##= type=test
+    ## The module MUST reject the redaction of a room's encryption.
+    async def test_encryption_cannot_be_redacted(self):
+        encryption = event(*ENC_EVENT)
+        state_events = {("m.room.encryption", ""): encryption}
+        redaction = event("m.room.redaction", {}, is_state=False)
+        for redacts, allowed in ((encryption.event_id, False), ("$other", True)):
+            redaction.redacts = redacts
+            self.assertEqual(
+                await policies().check_event_allowed(redaction, state_events),
+                (allowed, None),
+            )
+
+    ##= docs/requirements/user-policies.md#fm-pol-10
+    ##= type=test
+    ## The module MUST reject every invitation into a room that is not encrypted.
+    async def test_no_invitation_without_encryption(self):
+        invite = event("m.room.member", {"membership": "invite"}, state_key="@a:x")
+        join = event("m.room.member", {"membership": "join"}, state_key="@a:x")
+        good, bad = event(*ENC_EVENT), event("m.room.encryption", {})
+        for ev, state_events, allowed in (
+            (invite, {}, False),
+            (invite, {("m.room.encryption", ""): bad}, False),
+            (invite, {("m.room.encryption", ""): good}, True),
+            (join, {}, True),
+        ):
+            self.assertEqual(
+                await policies().check_event_allowed(ev, state_events), (allowed, None)
+            )

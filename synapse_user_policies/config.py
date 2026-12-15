@@ -1,4 +1,3 @@
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -18,22 +17,13 @@ _DEFAULT_ALLOW = {
     "publish_room": [],
 }
 
-_KEYS = {
-    "allow",
-    "always_allowed_state_events",
-    "alias_pattern",
-    "max_default_members_per_room",
-    "allow_federated_invites",
-}
+_KEYS = {"allow", "max_default_members_per_room"}
 
 
 @dataclass(frozen=True)
 class Config:
     allow: Mapping[str, frozenset]
-    always_allowed_state_events: frozenset
-    alias_pattern: re.Pattern | None
     max_default_members_per_room: int
-    allow_federated_invites: bool
 
 
 def _str_list(value, what: str) -> frozenset:
@@ -48,30 +38,17 @@ def parse_config(raw: dict) -> Config:
     if not isinstance(raw, dict):
         raise ConfigError("config must be a mapping")
     if unknown := set(raw) - _KEYS:
-        raise ConfigError(f"unknown config keys: {sorted(unknown)}")
+        raise ConfigError(f"unknown config keys: {sorted(map(str, unknown))}")
 
     user_allow = raw.get("allow", {})
     if not isinstance(user_allow, dict):
         raise ConfigError("allow must be a mapping")
     if unknown := set(user_allow) - _DEFAULT_ALLOW.keys():
-        raise ConfigError(f"unknown actions in allow: {sorted(unknown)}")
+        raise ConfigError(f"unknown actions in allow: {sorted(map(str, unknown))}")
     # A supplied entry replaces only the action it names.
     allow = {a: frozenset(d) for a, d in _DEFAULT_ALLOW.items()}
     for action, types in user_allow.items():
         allow[action] = _str_list(types, f"allow.{action}")
-
-    events = _str_list(
-        raw.get("always_allowed_state_events", []), "always_allowed_state_events"
-    )
-
-    pattern = raw.get("alias_pattern")
-    if pattern is not None:
-        if not isinstance(pattern, str):
-            raise ConfigError("alias_pattern must be a string or null")
-        try:
-            pattern = re.compile(pattern)
-        except re.error as e:
-            raise ConfigError(f"alias_pattern is not a valid regex: {e}")
 
     max_members = raw.get("max_default_members_per_room", 1)
     if (
@@ -81,13 +58,7 @@ def parse_config(raw: dict) -> Config:
     ):
         raise ConfigError("max_default_members_per_room must be an integer >= 1")
 
-    ##= docs/requirements/user-policies.md#fm-pol-7
-    ## Unless configured otherwise, allow_federated_invites MUST be false.
-    federated = raw.get("allow_federated_invites", False)
-    if not isinstance(federated, bool):
-        raise ConfigError("allow_federated_invites must be a boolean")
-
-    return Config(allow, events, pattern, max_members, federated)
+    return Config(allow, max_members)
 
 
 ##= docs/requirements/user-policies.md#fm-pol-2

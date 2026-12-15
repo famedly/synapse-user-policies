@@ -7,6 +7,10 @@ from synapse.types import RoomAlias
 
 from synapse_user_policies import UserPolicies
 
+ENCRYPTED = {
+    ("m.room.encryption", ""): Mock(content={"algorithm": "m.megolm.v1.aes-sha2"})
+}
+
 ALIAS = RoomAlias.from_string("#x:example.org")
 
 # name -> (kwargs, action key in allow)
@@ -78,7 +82,7 @@ class RightsTest(unittest.IsolatedAsyncioTestCase):
     ## The module MUST check the action invite on every local invitation, including invitations in the invite field of createRoom and via the state endpoint with m.room.member.
     ##= docs/requirements/user-policies.md#fm-pol-3
     ##= type=test
-    ## The module MUST check the action invite_3pid on invitations by email address or phone number.
+    ## The module MUST check the action invite_3pid on invitations by email address or phone number, including m.room.third_party_invite via the state endpoint.
     ##= docs/requirements/user-policies.md#fm-pol-3
     ##= type=test
     ## The module MUST check the action create_room_alias when an alias is created, including via room_alias_name in createRoom.
@@ -122,36 +126,6 @@ class RightsTest(unittest.IsolatedAsyncioTestCase):
             await call(mod, "user_may_join_room", is_invited=True), NOT_SPAM
         )
 
-    async def test_always_allowed_state_event(self):
-        mod, _ = make({"always_allowed_state_events": ["m.room.topic"]}, user_type=None)
-        self.assertEqual(
-            await call(mod, "user_may_send_state_event", event_type="m.room.topic"),
-            NOT_SPAM,
-        )
-        self.assertEqual(
-            await call(
-                mod, "user_may_send_state_event", event_type="m.room.power_levels"
-            ),
-            Codes.FORBIDDEN,
-        )
-
-    async def test_alias_pattern(self):
-        mod, _ = make(
-            {
-                "allow": {"create_room_alias": ["bot"]},
-                "alias_pattern": "^#[a-z0-9]{24}:",
-            }
-        )
-        good = RoomAlias.from_string("#" + "a1" * 12 + ":example.org")
-        bad = RoomAlias.from_string("#mueller-anna:x")
-        self.assertEqual(
-            await call(mod, "user_may_create_room_alias", room_alias=good), NOT_SPAM
-        )
-        self.assertEqual(
-            await call(mod, "user_may_create_room_alias", room_alias=bad),
-            Codes.FORBIDDEN,
-        )
-
     async def test_registers_only_expected_callbacks(self):
         _, api = make()
         api.register_spam_checker_callbacks.assert_called_once()
@@ -162,9 +136,22 @@ class RightsTest(unittest.IsolatedAsyncioTestCase):
 
     ##= docs/requirements/user-policies.md#fm-pol-7
     ##= type=test
-    ## The module MUST reject every invitation from another homeserver unless allow_federated_invites is true.
+    ## The module MUST reject every invitation from another homeserver.
     async def test_federated_invite(self):
         mod, _ = make()
         self.assertEqual(await mod.federated_user_may_invite(Mock()), Codes.FORBIDDEN)
-        mod, _ = make({"allow_federated_invites": True})
-        self.assertEqual(await mod.federated_user_may_invite(Mock()), NOT_SPAM)
+
+    ##= docs/requirements/user-policies.md#fm-pol-3
+    ##= type=test
+    ## The module MUST check the action invite_3pid on invitations by email address or phone number, including m.room.third_party_invite via the state endpoint.
+    async def test_third_party_invite_event(self):
+        ev = Mock(type="m.room.third_party_invite", state_key="t", room_id="!r:x")
+        ev.content = {"public_key": "k"}
+        for config, allowed in (
+            ({}, False),
+            ({"allow": {"invite_3pid": ["bot"]}}, True),
+        ):
+            mod, _ = make(config)
+            self.assertEqual(
+                await mod.check_event_allowed(ev, ENCRYPTED), (allowed, None)
+            )

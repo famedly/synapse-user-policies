@@ -20,7 +20,7 @@ jobs:
 
       - uses: actions/setup-python@c8813ba1bc76ebf779b911ad8ffccbf2e449cb48
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
       - run: pip install uv
 
@@ -35,7 +35,7 @@ jobs:
           args: check --target-version py312
 
       - name: Tests
-        run: uv run --python 3.12 python -m unittest discover -s tests -v
+        run: uv run --python 3.13 python -m unittest discover -s tests -v
 
   duvet:
     name: Requirement coverage

@@ -21,6 +21,7 @@ classifiers = [
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: Implementation :: CPython",
   "Programming Language :: Python :: Implementation :: PyPy",
 ]
@@ -33,7 +34,7 @@ Issues = "https://github.com/famedly/synapse-user-policies/issues"
 Source = "https://github.com/famedly/synapse-user-policies/"
 
 [dependency-groups]
-dev = ["matrix-synapse==1.155.0"]
+dev = ["matrix-synapse==1.160.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["synapse_user_policies"]

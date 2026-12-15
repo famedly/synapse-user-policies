@@ -32,6 +32,8 @@ If the module cannot determine the user type of an account, it MUST reject the a
 
 If the module rejects an action, Synapse MUST respond with 403 and the error code M_FORBIDDEN.
 
+Note: An action the configuration does not name keeps its default (FM-POL-5). To forbid it for everyone, name it with an empty list.
+
 ### AK-FM-POL-2.1
 
 Title: A regular user cannot create a room
@@ -62,7 +64,7 @@ The module MUST check the action create_room when a room is created and when a r
 
 The module MUST check the action invite on every local invitation, including invitations in the invite field of createRoom and via the state endpoint with m.room.member.
 
-The module MUST check the action invite_3pid on invitations by email address or phone number.
+The module MUST check the action invite_3pid on invitations by email address or phone number, including m.room.third_party_invite via the state endpoint.
 
 The module MUST check the action create_room_alias when an alias is created, including via room_alias_name in createRoom.
 
@@ -212,9 +214,7 @@ If the configuration contains an unknown action, an unknown key or a value of th
 
 Title: No invitations from other homeservers
 
-The module MUST reject every invitation from another homeserver unless allow_federated_invites is true.
-
-Unless configured otherwise, allow_federated_invites MUST be false.
+The module MUST reject every invitation from another homeserver.
 
 Note: Synapse gives modules no callback for a local user knocking on a room of another homeserver. Operators who need to prevent that restrict federation in Synapse itself, for example with federation_domain_whitelist.
 
@@ -249,6 +249,12 @@ Every room MUST be encrypted from its creation.
 The encryption algorithm of a room MUST be m.megolm.v1.aes-sha2.
 
 The module MUST reject every room creation and every event that would violate one of these conditions.
+
+The module MUST reject the redaction of a room's encryption.
+
+The module MUST reject every invitation into a room that is not encrypted.
+
+Note: Synapse creates a room step by step. If a later step fails, the room stays behind as far as it got, possibly without its encryption. Nobody can be invited into it.
 
 ### AK-FM-POL-10.1
 
@@ -304,6 +310,18 @@ THEN Synapse MUST reject the event
 
 AND the room's encryption algorithm MUST remain m.megolm.v1.aes-sha2
 
+### AK-FM-POL-10.6
+
+Title: A bot cannot remove the encryption
+
+GIVEN an encrypted room that a bot has created
+
+WHEN the bot redacts the room's m.room.encryption
+
+THEN Synapse MUST respond with 403
+
+AND the room's encryption algorithm MUST remain m.megolm.v1.aes-sha2
+
 ### FM-POL-11
 
 Title: At most one non-bot user per room
@@ -318,7 +336,13 @@ The limit MUST also apply to invitations by email address or phone number, whose
 
 Every m.room.third_party_invite in the room MUST count as one user who is not of type bot, also after it has been redeemed.
 
+The module MUST reject a createRoom whose creator and invitations together exceed the limit, before the room exists.
+
+The module MUST reject invitations in the initial_state of createRoom.
+
 Note: All users not of type bot count, including those who left the room or were banned.
+
+Note: Synapse sends the events in initial_state without asking a module about the invitation, so they would bypass the limit. Its fields invite and invite_3pid are checked.
 
 Note: The module checks the limit inside one Synapse process. With several workers, two invitations processed at the same time on different workers can both pass, so deployments with workers route all membership requests of a room to one worker.
 
@@ -368,6 +392,16 @@ WHEN a bot invites an email address to the room
 
 THEN Synapse MUST respond with 403 and M_FORBIDDEN
 
+### AK-FM-POL-11.5
+
+Title: createRoom does not bypass the limit
+
+WHEN a bot calls createRoom with two users of type default in the invite field or as m.room.member in initial_state
+
+THEN Synapse MUST respond with 403
+
+AND no room MUST be created
+
 ## Accounts from single sign-on
 
 ### FM-POL-30
@@ -380,6 +414,8 @@ The mapping provider MUST use the claim sub of the identity provider as the remo
 
 For a new account, the mapping provider MUST return a localpart of 8 characters, each chosen at random with a cryptographically secure generator from the alphabet 0123456789abcdefghjkmnpqrstvwxyz.
 
+The localpart MUST NOT consist of digits only.
+
 The mapping provider MUST NOT let the user confirm or choose the localpart.
 
 For a new account, the mapping provider MUST take over the claim name of the identity provider as the display name, if it is present.
@@ -388,7 +424,7 @@ The mapping provider MUST NOT take over an avatar or email addresses from the id
 
 When an account is created whose display name equals its localpart, the module MUST remove the display name.
 
-Note: Synapse finds an existing account by identity provider and remote user ID and calls the mapping provider only for new accounts. A localpart from an email address or a name could be guessed. The alphabet is Crockford Base32 in lower case (no i, l, o or u), so a localpart read out or typed is not misread; 8 characters give 40 bits, enough where only bots may invite (FM-POL-5) and the MXID only has to be hard to guess, and short enough for a small QR code. A localpart that is taken makes Synapse call the mapping provider again with failures increased, and every call draws anew. The localpart never contains a hyphen, so it never has the form of a bot localpart (bot- followed by a UUID). Synapse gives a new account its localpart as display name when the provider has no name (Apple); the module removes it, so clients and the operator see that no name is set. The name is taken over at the first sign-in only; Synapse does not update them later unless its sso.update_profile_information is on.
+Note: Synapse finds an existing account by identity provider and remote user ID and calls the mapping provider only for new accounts. Synapse reserves localparts of digits only for guests and refuses them. A localpart from an email address or a name could be guessed. The alphabet is Crockford Base32 in lower case (no i, l, o or u), so a localpart read out or typed is not misread; 8 characters give 40 bits, enough where only bots may invite (FM-POL-5) and the MXID only has to be hard to guess, and short enough for a small QR code. A localpart that is taken makes Synapse call the mapping provider again with failures increased, and every call draws anew. The localpart never contains a hyphen, so it never has the form of a bot localpart (bot- followed by a UUID). Synapse gives a new account its localpart as display name when the provider has no name (Apple); the module removes it, so clients and the operator see that no name is set. The name is taken over at the first sign-in only; Synapse does not update them later unless its sso.update_profile_information is on.
 
 ### FM-POL-31
 
@@ -398,13 +434,15 @@ When an account of the homeserver is deactivated with erase, the module MUST del
 
 If Synapse is configured with the media storage provider synapse-s3-storage-provider, the module MUST delete these media and their thumbnails from the object storage too.
 
-If an object cannot be deleted from the object storage, the module MUST keep Synapse's records of the account's media.
+If an object of a medium cannot be deleted from the object storage, the module MUST keep Synapse's records of this medium.
 
 When an account of the homeserver is deactivated with erase, the module MUST remove the account's external IDs.
 
 This MUST apply to deactivation by a server admin and by the user.
 
-Note: Synapse itself deletes neither media nor external IDs on deactivation. Without the external IDs the erased account is no longer linked to the person's account at the identity provider, and a new sign-in with it creates a new account instead of ending on the erased one. The module API has no calls for either, so the module uses Synapse's store and media repository, as Synapse's admin API does. Synapse deletes media only from its local disk: its interface for media storage providers has no delete, so the module uses the client of the storage provider. The records name the objects; as long as they are there, deactivating the account with erase again repeats the deletion. For any other media storage provider, the module logs an error.
+The module MUST repeat the deletion every hour for every erased account that still has media or external IDs.
+
+Note: Synapse itself deletes neither media nor external IDs on deactivation. Without the external IDs the erased account is no longer linked to the person's account at the identity provider, and a new sign-in with it creates a new account instead of ending on the erased one. The module API has no calls for either, so the module uses Synapse's store and media repository, as Synapse's admin API does. Synapse deletes media only from its local disk: its interface for media storage providers has no delete, so the module uses the client of the storage provider. The deletion runs in the background, so it does not delay the answer to the deactivation. The records name the objects: as long as they are there, the hourly run finds what a failure or a restart left over, and what an upload that was still running stored after the first run. Files of URL previews are Synapse's own cache, which it clears itself. For any other media storage provider, the module logs an error.
 
 ## Delivery
 

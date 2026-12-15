@@ -121,6 +121,24 @@ func TestEncryptionAlgorithm(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("AK-FM-POL-10.6", func(t *testing.T) {
+		roomID := botCreateRoom(t, bot, nil)
+		state := gjson.ParseBytes(client.ParseJSON(t, bot.MustDo(t, "GET", csapi("rooms", roomID, "state"))))
+		eventID := state.Get(`#(type=="m.room.encryption").event_id`).Str
+		res := bot.Do(t, "PUT", csapi("rooms", roomID, "redact", eventID, "txn"),
+			client.WithJSONBody(t, map[string]any{}))
+		//= docs/requirements/user-policies.md#ak-fm-pol-10-6
+		//= type=test
+		//# THEN Synapse MUST respond with 403
+		mustForbidden(t, res)
+		//= docs/requirements/user-policies.md#ak-fm-pol-10-6
+		//= type=test
+		//# AND the room's encryption algorithm MUST remain m.megolm.v1.aes-sha2
+		must.MatchResponse(t, bot.Do(t, "GET", csapi("rooms", roomID, "state", "m.room.encryption", "")), match.HTTPResponse{
+			JSON: []match.JSON{match.JSONKeyEqual("algorithm", "m.megolm.v1.aes-sha2")},
+		})
+	})
 }
 
 func TestAdminBypassIsDocumented(t *testing.T) {

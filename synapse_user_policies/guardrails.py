@@ -29,18 +29,22 @@ def state_event_violation(event_type: str, content: dict) -> bool:
 def check_create_room(request_content: dict) -> str | None:
     """Return a rejection reason, or None. Mutates request_content: forces guest_access forbidden."""
     if (
-        request_content.get("visibility") == "public"
+        request_content.get("visibility", "private") != "private"
         or request_content.get("preset") == "public_chat"
     ):
         return "Public rooms are not allowed"
     initial_state = request_content.setdefault("initial_state", [])
     types = set()
     for entry in initial_state:
+        ##= docs/requirements/user-policies.md#fm-pol-11
+        ## The module MUST reject invitations in the initial_state of createRoom.
+        if entry["type"] in ("m.room.member", "m.room.third_party_invite"):
+            return "Invitations belong into invite"
         # Only the empty state_key matters for these room-level types.
         if entry.get("state_key", "") != "":
             continue
-        types.add(entry.get("type"))
-        if state_event_violation(entry.get("type"), entry.get("content", {})):
+        types.add(entry["type"])
+        if state_event_violation(entry["type"], entry["content"]):
             return f"{entry['type']} violates the room guardrails"
     if "m.room.encryption" not in types:
         return "Rooms must be encrypted from creation"

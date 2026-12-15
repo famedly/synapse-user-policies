@@ -29,6 +29,14 @@ class RandomLocalpartMapping:
     async def map_user_attributes(
         self, userinfo: Any, token: Any, failures: int
     ) -> dict:
+        ##= docs/requirements/user-policies.md#fm-pol-30
+        ## The localpart MUST NOT consist of digits only.
+        # A taken localpart makes Synapse call again (failures + 1); every call draws anew.
+        localpart = ""
+        while not localpart or localpart.isdigit():
+            localpart = "".join(
+                secrets.choice(LOCALPART_ALPHABET) for _ in range(LOCALPART_LENGTH)
+            )
         # Only called for a new account: Synapse finds known users by (idp_id, sub).
         ##= docs/requirements/user-policies.md#fm-pol-30
         ## For a new account, the mapping provider MUST return a localpart of 8 characters, each chosen at random with a cryptographically secure generator from the alphabet 0123456789abcdefghjkmnpqrstvwxyz.
@@ -36,14 +44,12 @@ class RandomLocalpartMapping:
         ## The mapping provider MUST NOT let the user confirm or choose the localpart.
         ##= docs/requirements/user-policies.md#fm-pol-30
         ## For a new account, the mapping provider MUST take over the claim name of the identity provider as the display name, if it is present.
-        name = str(userinfo.get("name") or "").strip() or None
+        # Synapse refuses a display name of more than 256 characters, and with it the sign-in.
+        name = str(userinfo.get("name") or "").strip()[:256] or None
         ##= docs/requirements/user-policies.md#fm-pol-30
         ## The mapping provider MUST NOT take over an avatar or email addresses from the identity provider.
         return {
-            # A taken localpart makes Synapse call again (failures + 1); every call draws anew.
-            "localpart": "".join(
-                secrets.choice(LOCALPART_ALPHABET) for _ in range(LOCALPART_LENGTH)
-            ),
+            "localpart": localpart,
             "confirm_localpart": False,
             "display_name": name,
             "picture": None,
