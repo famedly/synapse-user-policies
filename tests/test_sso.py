@@ -92,22 +92,26 @@ class RandomLocalpartMappingTest(unittest.TestCase):
             )
 
 
+# One erased user and another one, as far as the clean-up reads them.
+DATABASE = """
+CREATE TABLE erased_users (user_id TEXT);
+CREATE TABLE user_external_ids (auth_provider TEXT, external_id TEXT, user_id TEXT);
+CREATE TABLE local_media_repository (media_id TEXT, user_id TEXT, url_cache TEXT);
+INSERT INTO erased_users VALUES ('@u:x');
+INSERT INTO user_external_ids VALUES
+    ('oidc-google', '123', '@u:x'), ('oidc-google', '456', '@other:x');
+INSERT INTO local_media_repository VALUES
+    ('others', '@other:x', NULL), ('preview', '@u:x', 'https://example.org');
+"""
+
+
 def make_policies(
     media=("aaaaa1", "aaaaa2", "aaaaa3"), backends=(), has_media_repo=True
 ):
     """The database has one erased user with `media` and one external ID."""
     db = sqlite3.connect(":memory:")
     unittest.addModuleCleanup(db.close)
-    db.executescript("""
-        CREATE TABLE erased_users (user_id TEXT);
-        CREATE TABLE user_external_ids (auth_provider TEXT, external_id TEXT, user_id TEXT);
-        CREATE TABLE local_media_repository (media_id TEXT, user_id TEXT, url_cache TEXT);
-        INSERT INTO erased_users VALUES ('@u:x');
-        INSERT INTO user_external_ids VALUES
-            ('oidc-google', '123', '@u:x'), ('oidc-google', '456', '@other:x');
-        INSERT INTO local_media_repository VALUES
-            ('others', '@other:x', NULL), ('preview', '@u:x', 'https://example.org');
-        """)
+    db.executescript(DATABASE)
     db.executemany(
         "INSERT INTO local_media_repository VALUES (?, '@u:x', NULL)",
         [(m,) for m in media],
