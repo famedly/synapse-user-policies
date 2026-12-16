@@ -1,0 +1,71 @@
+import unittest
+
+from synapse.module_api.errors import ConfigError
+
+from synapse_user_policies.config import allowed, parse_config
+
+
+class ConfigTest(unittest.TestCase):
+    ##= docs/requirements/user-policies.md#fm-pol-5
+    ##= type=test
+    ## Unless configured otherwise, allow MUST permit the actions create_room, invite, send_state_event and join_uninvited_room only for type bot.
+    ##= docs/requirements/user-policies.md#fm-pol-5
+    ##= type=test
+    ## Unless configured otherwise, allow MUST permit the actions invite_3pid, create_room_alias and publish_room for no user type.
+    def test_defaults(self):
+        cfg = parse_config({})
+        for a in (
+            "create_room",
+            "invite",
+            "send_state_event",
+            "join_uninvited_room",
+        ):
+            self.assertEqual(cfg.allow[a], frozenset({"bot"}), a)
+        for a in ("invite_3pid", "create_room_alias", "publish_room"):
+            self.assertEqual(cfg.allow[a], frozenset(), a)
+        self.assertEqual(cfg.max_default_members_per_room, 1)
+
+    def test_partial_allow_keeps_other_defaults(self):
+        cfg = parse_config({"allow": {"invite": ["bot", "default"]}})
+        self.assertTrue(allowed(cfg, "invite", "bot"))
+        self.assertTrue(allowed(cfg, "invite", None))
+        self.assertTrue(allowed(cfg, "create_room", "bot"))
+        self.assertFalse(allowed(cfg, "create_room", None))
+
+    ##= docs/requirements/user-policies.md#fm-pol-2
+    ##= type=test
+    ## An action MUST be allowed only for the user types listed for this action in the configuration allow.
+    def test_default_type_is_none(self):
+        cfg = parse_config({})
+        self.assertFalse(allowed(cfg, "create_room", None))
+        self.assertTrue(allowed(cfg, "create_room", "bot"))
+        self.assertFalse(allowed(cfg, "create_room", "support"))
+
+    ##= docs/requirements/user-policies.md#fm-pol-6
+    ##= type=test
+    ## If the configuration contains an unknown action, an unknown key or a value of the wrong type, Synapse MUST NOT start.
+    def test_invalid_config_rejected(self):
+        cases = {
+            "unknown key": {"nope": 1},
+            "unknown keys of different types": {"nope": 1, 2: 3},
+            "unknown action": {"allow": {"nope": ["bot"]}},
+            "allow not a dict": {"allow": ["bot"]},
+            "action value not a list": {"allow": {"invite": "bot"}},
+            "type not a str": {"allow": {"invite": [1]}},
+            "max zero": {"max_default_members_per_room": 0},
+            "max bool": {"max_default_members_per_room": True},
+            "max str": {"max_default_members_per_room": "1"},
+        }
+        for name, raw in cases.items():
+            with self.subTest(name), self.assertRaises(ConfigError):
+                parse_config(raw)
+
+    def test_valid_overrides(self):
+        cfg = parse_config(
+            {
+                "allow": {"publish_room": ["bot"]},
+                "max_default_members_per_room": 2,
+            }
+        )
+        self.assertTrue(allowed(cfg, "publish_room", "bot"))
+        self.assertEqual(cfg.max_default_members_per_room, 2)

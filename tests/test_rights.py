@@ -1,0 +1,138 @@
+import unittest
+from unittest.mock import AsyncMock, Mock
+
+from synapse.module_api import NOT_SPAM, ModuleApi
+from synapse.module_api.errors import Codes
+from synapse.types import RoomAlias
+
+from synapse_user_policies import UserPolicies
+
+ENCRYPTED = {
+    ("m.room.encryption", ""): Mock(content={"algorithm": "m.megolm.v1.aes-sha2"})
+}
+
+ALIAS = RoomAlias.from_string("#x:example.org")
+
+# name -> (kwargs, action key in allow)
+CALLS = {
+    "user_may_create_room": ({"room_config": {}}, "create_room"),
+    "user_may_invite": ({"invitee": "@b:x", "room_id": "!r:x"}, "invite"),
+    "user_may_send_3pid_invite": (
+        {"medium": "email", "address": "a@b", "room_id": "!r:x"},
+        "invite_3pid",
+    ),
+    "user_may_create_room_alias": ({"room_alias": ALIAS}, "create_room_alias"),
+    "user_may_publish_room": ({"room_id": "!r:x"}, "publish_room"),
+    "user_may_send_state_event": (
+        {
+            "room_id": "!r:x",
+            "event_type": "m.room.name",
+            "state_key": "",
+            "content": {},
+        },
+        "send_state_event",
+    ),
+    "user_may_join_room": (
+        {"room_id": "!r:x", "is_invited": False},
+        "join_uninvited_room",
+    ),
+}
+# The first positional parameter's name differs per callback.
+FIRST = {"user_may_invite": "inviter", "user_may_send_3pid_invite": "inviter"}
+
+
+def make(config=None, user_type="bot", found=True):
+    api = Mock(spec_set=[*dir(ModuleApi), "_hs"])
+    api.get_userinfo_by_id = AsyncMock(
+        return_value=Mock(user_type=user_type) if found else None
+    )
+    api.get_room_state = AsyncMock(return_value={})
+    return UserPolicies(UserPolicies.parse_config(config or {}), api), api
+
+
+async def call(mod, name, **override):
+    kwargs, _ = CALLS[name]
+    kwargs = {**kwargs, **override}
+    return await getattr(mod, name)(**{FIRST.get(name, "user_id"): "@a:x"}, **kwargs)
+
+
+class RightsTest(unittest.IsolatedAsyncioTestCase):
+    ##= docs/requirements/user-policies.md#fm-pol-1
+    ##= type=test
+    ## An account without user_type MUST count as type default.
+    ##= docs/requirements/user-policies.md#fm-pol-2
+    ##= type=test
+    ## If the module rejects an action, Synapse MUST respond with 403 and the error code M_FORBIDDEN.
+    async def test_default_denied(self):
+        for name in CALLS:
+            mod, _ = make(user_type=None)
+            self.assertEqual(await call(mod, name), Codes.FORBIDDEN, name)
+
+    ##= docs/requirements/user-policies.md#fm-pol-1
+    ##= type=test
+    ## The module MUST determine a user's rights exclusively from the Synapse field user_type of their account.
+    async def test_bot_allowed(self):
+        for name, (_, action) in CALLS.items():
+            # Only this one, so that a callback that checks another action fails.
+            cfg = {"allow": {a: ["bot"] * (a == action) for _, a in CALLS.values()}}
+            mod, _ = make(cfg)
+            self.assertEqual(await call(mod, name), NOT_SPAM, name)
+
+    ##= docs/requirements/user-policies.md#fm-pol-2
+    ##= type=test
+    ## If the module cannot determine the user type of an account, it MUST reject the action.
+    async def test_unknown_user_denied(self):
+        # Even where the config would allow every type, including default.
+        cfg = {"allow": {a: ["bot", "default"] for _, a in CALLS.values()}}
+        for name in CALLS:
+            mod, _ = make(cfg, found=False)
+            self.assertEqual(await call(mod, name), Codes.FORBIDDEN, name)
+
+    async def test_bot_denied_for_alias_and_publish_by_default(self):
+        for name in ("user_may_create_room_alias", "user_may_publish_room"):
+            mod, _ = make()
+            self.assertEqual(await call(mod, name), Codes.FORBIDDEN, name)
+
+    async def test_join_when_invited_not_gated(self):
+        mod, _ = make(user_type=None)
+        self.assertEqual(
+            await call(mod, "user_may_join_room", is_invited=True), NOT_SPAM
+        )
+
+    async def test_registers_only_expected_callbacks(self):
+        mod, api = make()
+        api.register_spam_checker_callbacks.assert_called_once()
+        self.assertEqual(
+            set(api.register_spam_checker_callbacks.call_args.kwargs),
+            set(CALLS) | {"federated_user_may_invite"},
+        )
+        api.register_third_party_rules_callbacks.assert_called_once_with(
+            check_event_allowed=mod.check_event_allowed,
+            on_create_room=mod.on_create_room,
+            on_user_deactivation_status_changed=mod.on_user_deactivation_status_changed,
+        )
+        api.register_account_validity_callbacks.assert_called_once_with(
+            on_user_registration=mod.on_user_registration
+        )
+
+    ##= docs/requirements/user-policies.md#fm-pol-7
+    ##= type=test
+    ## The module MUST reject every invitation from another homeserver.
+    async def test_federated_invite(self):
+        mod, _ = make()
+        self.assertEqual(await mod.federated_user_may_invite(Mock()), Codes.FORBIDDEN)
+
+    ##= docs/requirements/user-policies.md#fm-pol-3
+    ##= type=test
+    ## The module MUST check the action invite_3pid on invitations by email address or phone number, including m.room.third_party_invite via the state endpoint.
+    async def test_third_party_invite_event(self):
+        ev = Mock(type="m.room.third_party_invite", state_key="t", room_id="!r:x")
+        ev.content = {"public_key": "k"}
+        for config, allowed in (
+            ({}, False),
+            ({"allow": {"invite_3pid": ["bot"]}}, True),
+        ):
+            mod, _ = make(config)
+            self.assertEqual(
+                await mod.check_event_allowed(ev, ENCRYPTED), (allowed, None)
+            )
