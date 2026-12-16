@@ -1,13 +1,10 @@
 # Synapse User Policies
 
-[![PyPI - Version](https://img.shields.io/pypi/v/synapse-user-policies.svg)](https://pypi.org/project/synapse-user-policies)
-[![PyPI - Python Version](https://img.shields.io/pypi/pyversions/synapse-user-policies.svg)](https://pypi.org/project/synapse-user-policies)
-
 A Synapse module that restricts which user types (Synapse `user_type`, `default` if unset) may perform which actions, and enforces room guardrails for everyone: rooms are invite-only, never world-readable, never open to guests, and encrypted from creation.
 
 ## Warning: server admins
 
-Synapse skips spam-checker callbacks for server admins. Bots must therefore **never** be server admins, otherwise the action policies do not apply to them. This also applies to the `max_default_members_per_room` cap (enforced in `user_may_invite` and `user_may_send_3pid_invite`), which is skipped for admins. The room guardrails are enforced for admins as well.
+Synapse does not ask modules when a server admin creates a room, invites, joins or sends a state event. Bots must therefore **never** be server admins, otherwise these action policies do not apply to them. Aliases, publishing, room upgrades and invitations by email are checked for admins too. This also applies to the `max_default_members_per_room` cap for invitations of users, which is skipped for admins. The room guardrails are enforced for admins as well.
 
 ## Warning: server notices
 
@@ -86,6 +83,9 @@ uv run --python 3.13 python -m unittest discover -s tests -v
 
 # Complement (needs Docker and Go)
 complement/run.sh
+
+# erasure on a real Synapse with a fake S3 (needs Docker)
+erasure/run.sh
 
 # requirement coverage (needs duvet 0.4.3: cargo install duvet --version 0.4.3 --locked)
 duvet report        # writes .duvet/snapshot.txt

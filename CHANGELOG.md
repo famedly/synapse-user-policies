@@ -11,4 +11,4 @@ All notable changes to this project will be documented in this file.
 - Member cap `max_default_members_per_room` (3PID invitations count), no federated invitations
 - OIDC user mapping provider `RandomLocalpartMapping`: random localparts of 8 characters (Crockford Base32 in lower case), only the name taken over from the identity provider
 - Erasure: media (also from the bucket of synapse-s3-storage-provider) and external IDs of an account deactivated with `erase` are removed, in the background and again every hour until nothing is left
-- Complement tests, Duvet requirement coverage
+- Complement tests, an erasure test on a real Synapse, Duvet requirement coverage

@@ -5,7 +5,6 @@ SPECIFICATION: [Synapse module synapse-user-policies](docs/requirements/user-pol
 
   SECTION: [FM-POL-2](#fm-pol-2)
     TEXT[!MUST,implementation,test]: An action MUST be allowed only for the user types listed for this action in the configuration allow.
-    TEXT[!MUST,implementation,test]: If an action is missing from allow, it MUST be forbidden for all user types.
     TEXT[!MUST,implementation,test]: If the module cannot determine the user type of an account, it MUST reject the action.
     TEXT[!MUST,implementation,test]: If the module rejects an action, Synapse MUST respond with 403 and the error code M_FORBIDDEN.
 
@@ -67,6 +66,10 @@ SPECIFICATION: [Synapse module synapse-user-policies](docs/requirements/user-pol
   SECTION: [AK-FM-POL-5.1](#ak-fm-pol-5-1)
     TEXT[!MUST,test]: THEN Synapse MUST respond with 403
     TEXT[!MUST,test]: AND the alias MUST NOT exist
+
+  SECTION: [AK-FM-POL-5.2](#ak-fm-pol-5-2)
+    TEXT[!MUST,test]: THEN Synapse MUST respond with 403
+    TEXT[!MUST,test]: AND the room MUST NOT be in the room directory
 
   SECTION: [FM-POL-6](#fm-pol-6)
     TEXT[!MUST,implementation,test]: If the configuration contains an unknown action, an unknown key or a value of the wrong type, Synapse MUST NOT start.

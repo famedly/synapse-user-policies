@@ -34,13 +34,6 @@ class ConfigTest(unittest.TestCase):
 
     ##= docs/requirements/user-policies.md#fm-pol-2
     ##= type=test
-    ## If an action is missing from allow, it MUST be forbidden for all user types.
-    def test_missing_action_forbidden_for_all(self):
-        cfg = parse_config({})
-        self.assertFalse(allowed(cfg, "unknown", "bot"))
-
-    ##= docs/requirements/user-policies.md#fm-pol-2
-    ##= type=test
     ## An action MUST be allowed only for the user types listed for this action in the configuration allow.
     def test_default_type_is_none(self):
         cfg = parse_config({})

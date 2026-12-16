@@ -51,6 +51,15 @@ jobs:
       - name: Duvet report
         run: duvet report --ci
 
+  erasure:
+    name: Erasure on a real Synapse
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@900f2210b1d28bbbd0bd22d17926b9e224e8f231
+
+      - name: Erasure
+        run: erasure/run.sh
+
   complement:
     name: Complement
     runs-on: ubuntu-latest

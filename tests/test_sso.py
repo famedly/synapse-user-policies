@@ -6,7 +6,10 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 from synapse.media._base import ThumbnailInfo
 from synapse.media.filepath import MediaFilePaths
+from synapse.media.media_repository import MediaRepository
 from synapse.media.storage_provider import StorageProviderWrapper
+from synapse.module_api import ModuleApi
+from synapse.storage.databases.main import DataStore
 from synapse.types import UserID
 
 from synapse_user_policies import RandomLocalpartMapping, UserPolicies
@@ -116,18 +119,19 @@ def make_policies(
         "INSERT INTO local_media_repository VALUES (?, '@u:x', NULL)",
         [(m,) for m in media],
     )
-    store = Mock()
+    # Calls that Synapse does not have fail. erasure/ shows that they do what is expected.
+    store = Mock(spec_set=dir(DataStore))
     store.get_local_media_thumbnails = AsyncMock(
         return_value=[ThumbnailInfo(32, 32, "crop", "image/png", 1)]
     )
     store.remove_user_external_id = AsyncMock()
-    repo = Mock()
+    repo = Mock(spec_set=[*dir(MediaRepository), "filepaths", "media_storage"])
     repo.delete_local_media_ids = AsyncMock(return_value=([], 0))
     repo.filepaths = MediaFilePaths("/media")
     repo.media_storage.storage_providers = [
         StorageProviderWrapper(b, True, True, True) for b in backends
     ]
-    api = Mock()
+    api = Mock(spec_set=[*dir(ModuleApi), "_hs"])
 
     async def defer_to_threadpool(pool, func, **kwargs):
         return func(**kwargs)

@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, Mock
 
-from synapse.module_api import NOT_SPAM
+from synapse.module_api import NOT_SPAM, ModuleApi
 from synapse.module_api.errors import Codes
 from synapse.types import RoomAlias
 
@@ -42,7 +42,7 @@ FIRST = {"user_may_invite": "inviter", "user_may_send_3pid_invite": "inviter"}
 
 
 def make(config=None, user_type="bot", found=True):
-    api = Mock()
+    api = Mock(spec_set=[*dir(ModuleApi), "_hs"])
     api.get_userinfo_by_id = AsyncMock(
         return_value=Mock(user_type=user_type) if found else None
     )
@@ -62,9 +62,6 @@ class RightsTest(unittest.IsolatedAsyncioTestCase):
     ## An account without user_type MUST count as type default.
     ##= docs/requirements/user-policies.md#fm-pol-2
     ##= type=test
-    ## If an action is missing from allow, it MUST be forbidden for all user types.
-    ##= docs/requirements/user-policies.md#fm-pol-2
-    ##= type=test
     ## If the module rejects an action, Synapse MUST respond with 403 and the error code M_FORBIDDEN.
     async def test_default_denied(self):
         for name in CALLS:
@@ -74,31 +71,10 @@ class RightsTest(unittest.IsolatedAsyncioTestCase):
     ##= docs/requirements/user-policies.md#fm-pol-1
     ##= type=test
     ## The module MUST determine a user's rights exclusively from the Synapse field user_type of their account.
-    ##= docs/requirements/user-policies.md#fm-pol-3
-    ##= type=test
-    ## The module MUST check the action create_room when a room is created and when a room is upgraded.
-    ##= docs/requirements/user-policies.md#fm-pol-3
-    ##= type=test
-    ## The module MUST check the action invite on every local invitation, including invitations in the invite field of createRoom and via the state endpoint with m.room.member.
-    ##= docs/requirements/user-policies.md#fm-pol-3
-    ##= type=test
-    ## The module MUST check the action invite_3pid on invitations by email address or phone number, including m.room.third_party_invite via the state endpoint.
-    ##= docs/requirements/user-policies.md#fm-pol-3
-    ##= type=test
-    ## The module MUST check the action create_room_alias when an alias is created, including via room_alias_name in createRoom.
-    ##= docs/requirements/user-policies.md#fm-pol-3
-    ##= type=test
-    ## The module MUST check the action publish_room when a room is published in the room directory.
-    ##= docs/requirements/user-policies.md#fm-pol-3
-    ##= type=test
-    ## The module MUST check the action send_state_event on every PUT to a room's state endpoint.
-    ##= docs/requirements/user-policies.md#fm-pol-3
-    ##= type=test
-    ## The module MUST check the action join_uninvited_room on every join to a room the user has not been invited to.
     async def test_bot_allowed(self):
         for name, (_, action) in CALLS.items():
-            # create_room_alias and publish_room are denied to everyone by default.
-            cfg = {"allow": {action: ["bot"]}}
+            # Only this one, so that a callback that checks another action fails.
+            cfg = {"allow": {a: ["bot"] * (a == action) for _, a in CALLS.values()}}
             mod, _ = make(cfg)
             self.assertEqual(await call(mod, name), NOT_SPAM, name)
 
@@ -117,9 +93,6 @@ class RightsTest(unittest.IsolatedAsyncioTestCase):
             mod, _ = make()
             self.assertEqual(await call(mod, name), Codes.FORBIDDEN, name)
 
-    ##= docs/requirements/user-policies.md#fm-pol-4
-    ##= type=test
-    ## The module MUST NOT restrict login, logout, changing display name and avatar, accepting an invitation, reading and sending messages, or exchanging E2EE keys.
     async def test_join_when_invited_not_gated(self):
         mod, _ = make(user_type=None)
         self.assertEqual(
@@ -127,11 +100,19 @@ class RightsTest(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_registers_only_expected_callbacks(self):
-        _, api = make()
+        mod, api = make()
         api.register_spam_checker_callbacks.assert_called_once()
         self.assertEqual(
             set(api.register_spam_checker_callbacks.call_args.kwargs),
             set(CALLS) | {"federated_user_may_invite"},
+        )
+        api.register_third_party_rules_callbacks.assert_called_once_with(
+            check_event_allowed=mod.check_event_allowed,
+            on_create_room=mod.on_create_room,
+            on_user_deactivation_status_changed=mod.on_user_deactivation_status_changed,
+        )
+        api.register_account_validity_callbacks.assert_called_once_with(
+            on_user_registration=mod.on_user_registration
         )
 
     ##= docs/requirements/user-policies.md#fm-pol-7

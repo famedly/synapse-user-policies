@@ -26,8 +26,6 @@ Title: Fail-closed
 
 An action MUST be allowed only for the user types listed for this action in the configuration allow.
 
-If an action is missing from allow, it MUST be forbidden for all user types.
-
 If the module cannot determine the user type of an account, it MUST reject the action.
 
 If the module rejects an action, Synapse MUST respond with 403 and the error code M_FORBIDDEN.
@@ -203,6 +201,18 @@ WHEN a user of type bot creates an alias, directly or via room_alias_name in cre
 THEN Synapse MUST respond with 403
 
 AND the alias MUST NOT exist
+
+### AK-FM-POL-5.2
+
+Title: Not even a bot can publish a room
+
+GIVEN the module runs with the defaults
+
+WHEN a user of type bot publishes a room in the room directory
+
+THEN Synapse MUST respond with 403
+
+AND the room MUST NOT be in the room directory
 
 ### FM-POL-6
 

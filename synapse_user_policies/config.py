@@ -63,7 +63,5 @@ def parse_config(raw: dict) -> Config:
 
 ##= docs/requirements/user-policies.md#fm-pol-2
 ## An action MUST be allowed only for the user types listed for this action in the configuration allow.
-##= docs/requirements/user-policies.md#fm-pol-2
-## If an action is missing from allow, it MUST be forbidden for all user types.
 def allowed(config: Config, action: str, user_type: str | None) -> bool:
     return (user_type or "default") in config.allow.get(action, frozenset())

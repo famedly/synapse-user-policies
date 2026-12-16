@@ -69,6 +69,9 @@ class CheckCreateRoomTest(unittest.TestCase):
             "public join rule": request(
                 initial_state=[state("m.room.join_rules", {"join_rule": "public"})]
             ),
+            "knock join rule": request(
+                initial_state=[state("m.room.join_rules", {"join_rule": "knock"})]
+            ),
             "world_readable": request(
                 initial_state=[
                     state(
@@ -83,6 +86,10 @@ class CheckCreateRoomTest(unittest.TestCase):
                 ]
             ),
             "no encryption": {"preset": "private_chat"},
+            "encryption under another state key": {
+                "preset": "private_chat",
+                "initial_state": [{**ENC, "state_key": "x"}],
+            },
             "empty encryption": {
                 "preset": "private_chat",
                 "initial_state": [state("m.room.encryption", {})],
@@ -105,8 +112,6 @@ class CheckCreateRoomTest(unittest.TestCase):
             with self.subTest(event_type):
                 self.assertIsNotNone(check_create_room(request(initial_state=[entry])))
 
-    ##= docs/requirements/user-policies.md#fm-pol-10
-    ##= type=test
     def test_private_chat_gets_guest_access_forbidden(self):
         content = request()
         self.assertIsNone(check_create_room(content))
@@ -115,28 +120,24 @@ class CheckCreateRoomTest(unittest.TestCase):
             content["initial_state"],
         )
 
-    def test_valid_request_passes(self):
-        self.assertIsNone(check_create_room(request()))
-
 
 class CallbackTest(unittest.IsolatedAsyncioTestCase):
     ##= docs/requirements/user-policies.md#fm-pol-10
     ##= type=test
     ## The guardrails MUST apply to users of every type, including bot.
-    async def test_applies_to_admins(self):
-        with self.assertRaises(SynapseError) as cm:
-            await policies().on_create_room(
-                Mock(), {"preset": "public_chat"}, is_requester_admin=True
+    async def test_applies_to_bots_and_admins(self):
+        for admin in (False, True):
+            mod = policies()
+            mod._api.get_userinfo_by_id.return_value.user_type = "bot"
+            with self.assertRaises(SynapseError) as cm:
+                await mod.on_create_room(Mock(), {"preset": "public_chat"}, admin)
+            self.assertEqual(
+                (cm.exception.code, cm.exception.errcode), (403, Codes.FORBIDDEN)
             )
-        self.assertEqual(
-            (cm.exception.code, cm.exception.errcode), (403, Codes.FORBIDDEN)
-        )
 
     async def test_on_create_room_accepts_valid(self):
         await policies().on_create_room(Mock(), request(), False)
 
-    ##= docs/requirements/user-policies.md#fm-pol-10
-    ##= type=test
     async def test_check_event_allowed(self):
         p = policies()
         for ev in (

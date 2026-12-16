@@ -75,6 +75,9 @@ func TestRightsOfDefaultUser(t *testing.T) {
 	t.Run("AK-FM-POL-3.2", func(t *testing.T) {
 		res := user.Do(t, "PUT", csapi("rooms", roomID, "state", "m.room.member", other.UserID),
 			client.WithJSONBody(t, map[string]any{"membership": "invite"}))
+		//= docs/requirements/user-policies.md#fm-pol-3
+		//= type=test
+		//# The module MUST check the action invite on every local invitation, including invitations in the invite field of createRoom and via the state endpoint with m.room.member.
 		//= docs/requirements/user-policies.md#ak-fm-pol-3-2
 		//= type=test
 		//# THEN Synapse MUST respond with 403
@@ -102,6 +105,9 @@ func TestRightsOfDefaultUser(t *testing.T) {
 		n := len(gjson.GetBytes(client.ParseJSON(t, before), "joined_rooms").Array())
 		res := user.Do(t, "POST", csapi("rooms", roomID, "upgrade"),
 			client.WithJSONBody(t, map[string]any{"new_version": "10"}))
+		//= docs/requirements/user-policies.md#fm-pol-3
+		//= type=test
+		//# The module MUST check the action create_room when a room is created and when a room is upgraded.
 		//= docs/requirements/user-policies.md#ak-fm-pol-3-4
 		//= type=test
 		//# THEN Synapse MUST respond with 403
@@ -116,13 +122,19 @@ func TestRightsOfDefaultUser(t *testing.T) {
 	})
 
 	t.Run("AK-FM-POL-3.5", func(t *testing.T) {
-		// Synapse also rejects joins to invite-only rooms natively, and the module forbids any other join rule, so no module-only scenario exists.
+		// Synapse also rejects this join itself, with another error text.
 		uninvited := botCreateRoom(t, bot, nil)
 		res := other.Do(t, "POST", csapi("join", uninvited))
 		//= docs/requirements/user-policies.md#ak-fm-pol-3-5
 		//= type=test
 		//# THEN Synapse MUST respond with 403
-		mustForbidden(t, res)
+		//= docs/requirements/user-policies.md#fm-pol-3
+		//= type=test
+		//# The module MUST check the action join_uninvited_room on every join to a room the user has not been invited to.
+		must.MatchResponse(t, res, match.HTTPResponse{
+			StatusCode: http.StatusForbidden,
+			JSON:       []match.JSON{match.JSONKeyEqual("error", "Not allowed to join this room")},
+		})
 	})
 
 	t.Run("AK-FM-POL-3.6", func(t *testing.T) {
@@ -132,6 +144,9 @@ func TestRightsOfDefaultUser(t *testing.T) {
 		changed["users"].(map[string]any)[other.UserID] = 50
 		res := user.Do(t, "PUT", csapi("rooms", roomID, "state", "m.room.power_levels", ""),
 			client.WithJSONBody(t, changed))
+		//= docs/requirements/user-policies.md#fm-pol-3
+		//= type=test
+		//# The module MUST check the action send_state_event on every PUT to a room's state endpoint.
 		//= docs/requirements/user-policies.md#ak-fm-pol-3-6
 		//= type=test
 		//# THEN Synapse MUST respond with 403
@@ -190,6 +205,9 @@ func TestRightsOfDefaultUser(t *testing.T) {
 		//= docs/requirements/user-policies.md#ak-fm-pol-4-2
 		//= type=test
 		//# THEN Synapse MUST respond with 200 in each case
+		//= docs/requirements/user-policies.md#fm-pol-4
+		//= type=test
+		//# The module MUST NOT restrict login, logout, changing display name and avatar, accepting an invitation, reading and sending messages, or exchanging E2EE keys.
 		must.MatchResponse(t, name, match.HTTPResponse{StatusCode: http.StatusOK})
 		must.MatchResponse(t, avatar, match.HTTPResponse{StatusCode: http.StatusOK})
 	})
@@ -200,6 +218,9 @@ func TestRightsOfDefaultUser(t *testing.T) {
 			client.WithJSONBody(t, map[string]any{"room_id": roomID}))
 		viaCreate := bot.Do(t, "POST", csapi("createRoom"), client.WithJSONBody(t,
 			botCreateRoomBody(map[string]any{"room_alias_name": "viacreate"})))
+		//= docs/requirements/user-policies.md#fm-pol-3
+		//= type=test
+		//# The module MUST check the action create_room_alias when an alias is created, including via room_alias_name in createRoom.
 		//= docs/requirements/user-policies.md#ak-fm-pol-5-1
 		//= type=test
 		//# THEN Synapse MUST respond with 403
@@ -212,5 +233,22 @@ func TestRightsOfDefaultUser(t *testing.T) {
 			must.MatchResponse(t, bot.Do(t, "GET", csapi("directory", "room", a)),
 				match.HTTPResponse{StatusCode: http.StatusNotFound})
 		}
+	})
+
+	t.Run("AK-FM-POL-5.2", func(t *testing.T) {
+		res := bot.Do(t, "PUT", csapi("directory", "list", "room", roomID),
+			client.WithJSONBody(t, map[string]any{"visibility": "public"}))
+		//= docs/requirements/user-policies.md#ak-fm-pol-5-2
+		//= type=test
+		//# THEN Synapse MUST respond with 403
+		//= docs/requirements/user-policies.md#fm-pol-3
+		//= type=test
+		//# The module MUST check the action publish_room when a room is published in the room directory.
+		mustForbidden(t, res)
+		//= docs/requirements/user-policies.md#ak-fm-pol-5-2
+		//= type=test
+		//# AND the room MUST NOT be in the room directory
+		must.MatchResponse(t, bot.MustDo(t, "GET", csapi("directory", "list", "room", roomID)),
+			match.HTTPResponse{JSON: []match.JSON{match.JSONKeyEqual("visibility", "private")}})
 	})
 }
